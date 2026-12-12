@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+data/
+build/
+runs/
+*.aux
+*.blg
+*.bbl
+*.log
+*.out
+.env

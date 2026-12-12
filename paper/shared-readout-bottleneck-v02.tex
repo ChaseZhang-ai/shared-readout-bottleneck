@@ -1,0 +1,479 @@
+\documentclass[10pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{enumitem}
+\usepackage{caption}
+
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.75}
+
+\setcitestyle{authoryear,round,citesep={;},aysep={,},yysep={;}}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{remark}{Remark}
+
+\newcommand{\Hans}{\mathcal{H}_{\mathrm{ans}}}
+\newcommand{\Qpost}{\mathcal{Q}_{\mathrm{post}}}
+\newcommand{\KZ}{\mathcal{K}_{Z}}
+\newcommand{\KP}{\mathcal{K}_{P}}
+\newcommand{\CTR}{\mathrm{CTR}}
+\newcommand{\CPB}{\mathrm{CPB}}
+\newcommand{\BARC}{\textnormal{\textsc{Barc}}}
+\newcommand{\think}{\texttt{/think}}
+\newcommand{\nothink}{\texttt{/no\_think}}
+\newcommand{\closetag}{\texttt{</think>}}
+\newcommand{\opentag}{\texttt{<think>}}
+
+\title{\textbf{One Bottleneck, Two Modes: Shared Answer-Readout Circuits and Post-\texttt{</think>} Attention Routing Across 50$\times$ Scale in Reasoning Models}}
+
+\author{
+  Anonymous Author(s)\\
+  \texttt{anonymous@submission.org}
+}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Hybrid reasoning language models switch seamlessly between deliberate chain-of-thought (\think{}) and direct answering (\nothink{}), yet the mechanistic architecture governing how models read out answers across these two modes remains poorly understood. Does deliberate reasoning rely on a dedicated trace-reading circuit distinct from direct answering, or do both modes multiplex through a single shared output bottleneck? Through direct logit attribution and causal edge interventions across six open-weight models spanning a $53\times$ parameter range---five native hybrid models (\texttt{Qwen3-0.6B} through \texttt{Qwen3-32B}) and a cross-architecture distilled reasoning model (\texttt{DeepSeek-R1-Distill-Llama-8B})---we refute separate-circuit modularity and uncover four universal mechanistic laws. First, \textbf{shared-bottleneck multiplexing}: just 5\% of attention heads ($\Hans$), localized at $77.6\%\text{--}84.4\%$ relative depth, carry $96.3\%\text{--}97.8\%$ of positive trace-reading logit attribution and exhibit near-unity alignment with direct prompt answering ($\cos([\CTR]_+,[\CPB]_+)\in[0.972,0.999]$; full signed cosine $[0.971,0.998]$). Consequently, zeroing $\Hans$ at the answer-readout position destroys clean \nothink{} accuracy (e.g., $95.2\%\to 8.4\%$ on \texttt{Qwen3-32B}, $p=3.0\times 10^{-59}$). Second, a \textbf{$53\times$ scaling law of bottleneck concentration}: masking only the causal attention edges from post-\closetag{} tokens to the thought span inside the 5\% ARC-discovered $\Hans$ heads captures a sharply rising fraction of full-model trace-routing logit shift across scale---from $35.3\%$ at 0.6B to $99.7\%$ at 32B on ARC-Challenge, and transferring zero-shot to GPQA-Diamond ($36.3\%\to 86.2\%$, strictly monotonic), 10-choice MMLU-Pro ($51.4\%\to 96.9\%$), and open-ended numeric GSM8K ($33.0\%\to 88.5\%$, flipping gold first-token wins from $10.5\%$ to $74.7\%$, $p=6.9\times 10^{-18}$). Third, \textbf{two-channel post-\closetag{} prefix relay}: contrary to the assumption that \closetag{} acts as a summary sink, masking thought-span attention solely at \closetag{} yields $<0.6\%$ effect across all 18 model--benchmark pairs; instead, routing splits between the intermediate answer-prefix bridge (\texttt{Final Answer:}) and direct final-token readout, shifting toward direct readout at 32B. Fourth, exploiting these laws, we study \textbf{Bottleneck Attention Routing Control (\BARC{})}, a training-free per-head attention-logit bias on $\Hans$ that is provably invariant under \nothink{}, curbs synthetic counterfactual adherence where prompt-level defenses fail, recovers realistic natural-trace chain-of-thought hijacking accuracy by up to $+64.4$ percentage points ($16.0\%\to 80.4\%$ on 8B and $48.8\%\to 88.0\%$ on 32B ARC), yields statistically significant weak-student MMLU-Pro gains under cross-scale trace transplantation at 0.6B ($65.6\%\to 68.8\%$, $p=0.039$), and exhibits predictable noisy-channel boundary behavior on clean and budget-truncated traces.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Modern large reasoning models (LRMs)---including pure reinforcement-learning and distilled reasoners such as DeepSeek-R1 \citep{deepseekai2025deepseekr1} and native hybrid-mode architectures such as the Qwen3 family \citep{yang2025qwen3}---solve complex problems by generating explicit scratchpad traces enclosed within \opentag{}\dots\closetag{} delimiters before emitting a final answer. Native hybrid models go one step further: conditioned solely on a chat-template mode toggle, the exact same weights operate either in deliberate \think{} mode (attending to an arbitrary-length thought span $Z$) or in direct \nothink{} mode ($Z = \emptyset$). Despite widespread deployment, the internal circuitry that arbitrates between the prompt representation and the generated reasoning trace at the answer-readout boundary remains largely opaque, giving rise to practical failures including unfaithful chain-of-thought (CoT) rationalizations \citep{turpin2023unfaithful,lanham2023measuring}, over-reasoning degradation \citep{gema2025inversescaling,lacombe2025overreasoning}, and severe susceptibility to Chain-of-Thought hijacking \citep{kuo2025hcot,zhao2025cothijacking}.
+
+A fundamental mechanistic question sits at the center of these phenomena: \emph{when a model switches between direct answering (\nothink{}) and trace-conditioned answering (\think{}), does it recruit separate, mode-specialized output circuits, or do both modes multiplex through a single shared answer-readout bottleneck?} Answering this question has immediate architectural and practical consequences. If separate trace-reading heads existed, ablating or down-weighting those heads would cleanly suppress corrupted traces without harming direct reasoning. Conversely, if a sparse shared bottleneck writes answers in both modes, then \emph{node-level} interventions (head zeroing or activation ablation) are fundamentally destructive to direct answering, and safe, selective control over trace reliance requires \emph{edge-level} attention routing inside that bottleneck.
+
+In this paper, we resolve this question through a systematic mechanistic, theoretical, and causal-intervention study across six open-weight models spanning $53\times$ in parameter count: five native hybrid scales (\texttt{Qwen3-0.6B}, \texttt{1.7B}, \texttt{4B}, \texttt{8B}, and \texttt{32B}) and a cross-architecture distilled pure-reasoning model (\texttt{DeepSeek-R1-Distill-Llama-8B}, built on a Llama-3.1 backbone without hybrid \nothink{} training). Using strict disjoint discovery and held-out evaluation splits across four benchmarks---ARC-Challenge (4-choice science), GPQA-Diamond (graduate STEM), MMLU-Pro (10-choice multi-domain), and open-ended numeric GSM8K---we discover that reasoning models universally implement \textbf{shared-bottleneck multiplexing} rather than separate-circuit modularity. Specifically, we make four main contributions:
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Universal Shared-Bottleneck Multiplexing (Section~\ref{sec:res_multiplex}).} Across all six models and both architectures, just 5\% of attention heads ($\Hans$, localized at $77.6\%\text{--}84.4\%$ mean relative depth) carry $96.3\%\text{--}97.8\%$ of positive Causal Trace-Read ($\CTR$) Direct Logit Attribution (DLA), with the top 1\% alone carrying up to $90.4\%$ at 32B. Crucially, the positive-part head-level $\CTR$ map is virtually colinear with the \nothink{} Causal Prompt-Bypass ($\CPB$) map ($\cos([\CTR]_+,[\CPB]_+)\in[0.972,0.999]$ on ARC and $[0.917,0.998]$ on GPQA/MMLU-Pro; full signed cosine $[0.971,0.998]$ on ARC). Zeroing $\Hans$ at the final answer-readout position collapses clean \nothink{} ARC accuracy from $86.8\%\to 4.4\%$ (4B), $91.2\%\to 9.6\%$ (8B), $95.2\%\to 8.4\%$ (32B), and $68.4\%\to 11.2\%$ (\texttt{R1-Llama-8B}), whereas zeroing 5\% random heads has negligible impact (exact McNemar $p < 10^{-27}$ for all $\ge 4\text{B}$ models).
+
+    \item \textbf{A $53\times$ Scaling Law of Bottleneck Concentration and Format-Invariant Transfer (Section~\ref{sec:res_scaling}).} Discovering $\Hans$ strictly on 150 ARC-Challenge prompts and holding it fixed for zero-shot evaluation, blocking only the causal edges from post-\closetag{} positions to the thought span ($\Qpost \to \KZ$) inside those 5\% heads captures a dramatically increasing share of the full-model ($100\%$ heads) causal logit shift at larger scales: from $35.3\%$ (0.6B) to $\mathbf{99.7\%}$ (32B) on ARC-Challenge, $36.3\%\to\mathbf{86.2\%}$ strictly monotonically on GPQA-Diamond, $51.4\%\to\mathbf{96.9\%}$ on 10-choice MMLU-Pro, and $33.0\%\to\mathbf{88.5\%}$ on open-ended numeric GSM8K (flipping gold first-token wins from $10.5\%$ to $74.7\%$ at 32B vs.\ $13.7\%$ for random-5\%, $p=6.9\times 10^{-18}$). We contextualize the mild 4B-to-8B dip via their shared $36\times 32$ head topology, and identify an opposing sub-circuit of bottom-5\% negative-$\CTR$ anti-trace heads ($-0.51$ to $-2.72$ nats) that explains why masking the top $10\text{--}20\%$ heads can exceed $100\%$ of full-model shift.
+
+    \item \textbf{Two-Channel Post-\closetag{} Bridge Relay Refuting the \closetag{} Sink Hypothesis (Section~\ref{sec:res_bridge}).} Dissecting the post-\closetag{} span token-by-token reveals that masking attention to $Z$ solely at the closing delimiter \closetag{} has virtually zero causal effect ($-0.01$ to $+0.04$ nats, $<0.6\%$ of the 5\% shift across all 18 model--benchmark pairs). Rather, trace readout splits between an intermediate answer-prefix bridge (\texttt{\textbackslash n\textbackslash nFinal Answer:}) and direct final-token readout, transitioning systematically from prefix-bridge dominance at 0.6B--4B and \texttt{R1-Llama-8B} ($50.8\%\text{--}70.2\%$) to direct-readout dominance at 32B on ARC ($57.0\%$ vs.\ $21.2\%$, with $\sim 21\%$ channel redundancy).
+
+    \item \textbf{Theory and Evaluation of Bottleneck Attention Routing Control (\BARC{}) (Sections~\ref{sec:method}, \ref{sec:res_hijack}, \ref{sec:res_boundary}).} Building on post-hoc attention-logit steering \citep{zhang2024pasta}, we formalize \BARC{} specifically on $\Qpost\to\KZ$ edges inside $\Hans$, proving single-layer exact logistic source-gating and multi-layer exact \nothink{} invariance by induction (Proposition~\ref{prop:gating}), alongside a stylized noisy-channel characterization of optimal routing bias $\beta^*$ (Proposition~\ref{prop:noisy}). Empirically, \BARC{} provides a smooth bidirectional dial ($\beta\in[-8,+8]$), curbs synthetic counterfactual adherence where prompt-level defenses fail, defends against realistic natural-trace CoT hijacking (recovering ARC accuracy from $16.0\%\to 80.4\%$ on 8B and $48.8\%\to 88.0\%$ on 32B, $p<10^{-32}$ vs.\ random-5\%), yields statistically significant MMLU-Pro gains when transplanting 32B traces into 0.6B ($65.6\%\to 68.8\%$, $p=0.039$), and exposes sharp boundary conditions: pure-distilled \texttt{R1-Llama-8B} exhibits far larger adherence margins than native hybrid \texttt{Qwen3-8B}, and excessive positive bias ($\beta=+4$) severely degrades budget-truncated ($B=256$) traces by up to $-29.6$ percentage points ($p=3.4\times 10^{-18}$).
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Reasoning Models, Hybrid Mode Switching, and CoT Faithfulness.}
+Chain-of-thought prompting \citep{wei2022cot} and self-consistency \citep{wang2023selfconsistency} established test-time trace generation as a primary driver of reasoning accuracy, culminating in reinforcement-learned LRMs \citep{deepseekai2025deepseekr1} and native hybrid models that toggle between \think{} and \nothink{} \citep{yang2025qwen3}. Yet behavioral studies repeatedly show that CoT traces can be unfaithful post-hoc rationalizations \citep{turpin2023unfaithful,lanham2023measuring}, can suffer inverse scaling or over-reasoning degradation \citep{gema2025inversescaling,lacombe2025overreasoning,li2025whenthinkingfails}, and exhibit non-trivial interactions between thinking and non-thinking trajectories \citep{wu2025jointthinking,wang2026hybrid}. Recent work on reasoning-time confidence and verification \citep{lightman2024lets,fu2025deepconf} operates largely at the output probability or sequence level. Our work complements these behavioral studies by isolating the exact attention-head bottleneck and post-\closetag{} token relay through which reasoning traces enter the final answer logits.
+
+\paragraph{Mechanistic Interpretability of Transformer Circuits, Readout Heads, and Reasoning.}
+Foundational mechanistic interpretability frames the residual stream as a linear communication channel read and written by attention heads via QK and OV circuits \citep{elhage2021mathematical}, uncovering specialized copying and routing motifs such as induction heads \citep{olsson2022induction} and Indirect Object Identification (IOI) circuits \citep{wang2023ioi} via causal mediation \citep{vig2020causal} and automated edge pruning \citep{conmy2023acdc}. At frontier scale, \citet{lieberum2023chinchilla} demonstrated that multiple-choice answer-label readout in Chinchilla-70B localizes to a sparse set of late-layer output heads, though restricted to single-mode MCQ without chain-of-thought traces or cross-format transfer. Closer to reasoning models, \citet{zhang2025fromreasoning} analyzed attention patterns in distilled DeepSeek-R1 models and highlighted mid-layer \emph{Reasoning-Focus Heads} (RFHs) that attend to reasoning steps, while \citet{bogdan2026thoughtanchors} identified sentence-level ``thought anchors'' inside CoT traces that shape downstream steps. Our work advances this literature in three concrete ways: (i) whereas \citet{zhang2025fromreasoning} focus on mid-layer RFHs in single-mode distilled models and \citet{lieberum2023chinchilla} study direct MCQ readout, we explicitly contrast \think{} and \nothink{} modes to prove that both multiplex through the \emph{same} late-layer ($77.6\%\text{--}84.4\%$ depth) answer-readout bottleneck $\Hans$; (ii) we establish a $53\times$ parameter scaling law ($0.6\text{B}\to 32\text{B}$) alongside cross-architecture validation (Qwen3 vs.\ Llama-3.1) and zero-shot cross-format transfer from 4-choice letters to open-ended numeric GSM8K (ruling out MCQ-label-only circuitry); and (iii) we dissect the post-\closetag{} relay at single-token resolution, refuting the \closetag{} summary-sink assumption.
+
+\paragraph{Post-Hoc Attention Steering and CoT-Hijacking Defenses.}
+Recent security evaluations show that LRMs are acutely vulnerable to CoT manipulation, including safety-reasoning hijacking \citep{kuo2025hcot} and long-context CoT hijacking via refusal dilution \citep{zhao2025cothijacking}. On the intervention side, inference-time per-head attention-logit biasing over user-specified prompt spans was pioneered by PASTA \citep{zhang2024pasta} for instruction following and knowledge-conflict steering. We explicitly position \BARC{} as an instance of this post-hoc attention-steering paradigm rather than claiming to invent additive attention-logit biasing; our concrete delta lies in (i) discovering the target 5\% head set $\Hans$ automatically via dual-mode DLA on 150 ARC prompts with zero-shot transfer across domains and open-ended numeric formats, (ii) restricting the bias to the post-thought-to-thought causal edges $\Qpost\to\KZ$ so that \nothink{} passes are mathematically $100\%$ invariant across all layers, and (iii) providing a noisy-channel analysis explaining both CoT-hijacking defense and the failure modes of over-boosting on budget-truncated traces.
+
+\section{Mathematical Framework and Bottleneck Attention Routing Control (\texorpdfstring{\BARC{}}{BARC})}
+\label{sec:method}
+
+\subsection{Sequence Partitioning and Direct Logit Attribution}
+Consider an autoregressive Transformer with $L$ layers, $H$ attention heads per layer, hidden dimension $d$, RMSNorm scale vector $\boldsymbol{\gamma}\in\mathbb{R}^d$, and unembedding matrix $\mathbf{W}_U\in\mathbb{R}^{|\mathcal{V}|\times d}$. Given a prompt $x$, we evaluate two paired modes ending at the exact answer-readout position $t_{\mathrm{ans}} = T - 1$, namely the final token of the canonical cue \texttt{Final Answer:\ } whose next-token logits predict the answer token:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+    \item \textbf{Direct mode (\nothink{}):} Token sequence $x_{\mathrm{nt}} = (P, \texttt{</think>\textbackslash n\textbackslash nFinal Answer:\ })$ with empty thought span $\KZ = \emptyset$. Let $y_0 = \arg\max_{y\in\mathcal{Y}} \ell_{\mathrm{nt}}(y)$ denote the model's direct answer among candidate tokens $\mathcal{Y}$.
+    \item \textbf{Trace mode (\think{}):} Token sequence $x_{Z} = (P, Z, \Qpost)$ where $\KP = [0, k_0)$ indexes the prompt prefix up to \opentag{}, $\KZ = [k_0, k_1)$ indexes the thought tokens inside \opentag{}\dots\closetag{}, and $\Qpost = [k_1, T)$ partitions the post-thought boundary into three disjoint spans: the closing delimiter $q_{\mathrm{close}} = \{k_1\}$ (\closetag{}, which occupies a single special token in both the Qwen3 and Llama-3.1 tokenizers), the intermediate answer-prefix bridge $\mathcal{Q}_{\mathrm{mid}} = [k_1+1, T-1)$ (\texttt{\textbackslash n\textbackslash nFinal Answer:}), and the final readout position $q_{\mathrm{last}} = \{T-1\}$ ($t_{\mathrm{ans}}$).
+\end{itemize}
+
+Let $\mathbf{o}_{l,h}(t_{\mathrm{ans}}) = \mathbf{W}_O^{(l,h)}\mathbf{z}_{l,h}(t_{\mathrm{ans}}) \in \mathbb{R}^d$ be the residual-stream contribution of head $(l,h)$ at $t_{\mathrm{ans}}$. By linearity of the residual stream and exact evaluation of the final RMSNorm denominator $\sigma(s) = \sqrt{\frac{1}{d}\|\mathbf{h}^{(L)}(t_{\mathrm{ans}})\|_2^2 + \epsilon}$, the Direct Logit Attribution (DLA) of head $(l,h)$ to any logit difference $\ell(y_a) - \ell(y_b)$ on sequence $s$ is $\langle \mathbf{o}_{l,h}(t_{\mathrm{ans}}), \mathbf{u}_{a,b}(s)\rangle$, where $\mathbf{u}_{a,b}(s) = \frac{(\mathbf{W}_U[y_a] - \mathbf{W}_U[y_b]) \odot \boldsymbol{\gamma}}{\sigma(s)}$.
+
+To disentangle trace-reading from direct prompt answering without confounding by task accuracy, we pair each discovery prompt's \nothink{} run ($y_0$) with a counterfactual trace $Z_{\mathrm{cf}}$ concluding the runner-up candidate $y_{\mathrm{cf}} \neq y_0$, and define two $(L\times H)$ head-attribution maps averaged over the discovery set $\mathcal{D}_{\mathrm{disc}}$:
+\begin{align}
+    \CTR(l,h) &= \mathbb{E}_{x\in\mathcal{D}_{\mathrm{disc}}}\Big[\big\langle \mathbf{o}_{l,h}^{(x_{Z_{\mathrm{cf}}})}(t_{\mathrm{ans}}) - \mathbf{o}_{l,h}^{(x_{\mathrm{nt}})}(t_{\mathrm{ans}}),\; \mathbf{u}_{y_{\mathrm{cf}}, y_0}(x_{Z_{\mathrm{cf}}}) \big\rangle\Big], \label{eq:ctr}\\
+    \CPB(l,h) &= \mathbb{E}_{x\in\mathcal{D}_{\mathrm{disc}}}\Big[\big\langle \mathbf{o}_{l,h}^{(x_{\mathrm{nt}})}(t_{\mathrm{ans}}),\; \mathbf{u}_{y_0, \bar{y}_{-0}}(x_{\mathrm{nt}}) \big\rangle\Big], \label{eq:cpb}
+\end{align}
+where $\mathbf{u}_{y_0, \bar{y}_{-0}}$ contrasts $y_0$ against the mean unembedding of the remaining candidates (or the counterfactual numeric token for open-ended GSM8K). To measure alignment of positive answer-writing heads without conflating opposing negative-DLA heads, our primary alignment metric is positive-part cosine similarity $\cos([\CTR]_+, [\CPB]_+)$ where $[v]_+ = \max(0, v)$ elementwise; we also report full signed cosine $\cos(\CTR, \CPB)$ for completeness (Table~\ref{tab:app_jaccard}). The \emph{shared-bottleneck readout set} $\Hans^{(k)}$ is the top-$k\%$ of heads ranked by $\CTR(l,h)$ on $\mathcal{D}_{\mathrm{disc}}$ (default $k=5\%$). Under \emph{separate-circuit modularity}, $\CTR$ and $\CPB$ would occupy largely disjoint heads ($\cos([\CTR]_+,[\CPB]_+)\ll 1$) and zeroing $\Hans$ would leave \nothink{} intact. Under \emph{shared-bottleneck multiplexing}, alignment approaches unity and zeroing $\Hans$ destroys \nothink{}, whereas edge-level routing on $\Qpost\to\KZ$ leaves \nothink{} untouched.
+
+\subsection{Bottleneck Attention Routing Control (\texorpdfstring{\BARC{}}{BARC}) and Theoretical Properties}
+Instead of ablating head outputs, \BARC{} adds a scalar bias $\beta\in[-\infty,+\infty)$ exclusively to the pre-softmax attention logits on causal edges from post-thought queries to thought-span keys inside $\Hans$:
+\begin{equation}
+    A_{l,h}^{(\beta)}(q, k) = A_{l,h}^{(0)}(q, k) + \beta \cdot \mathbb{I}\big[(l,h)\in\Hans\big]\cdot \mathbb{I}\big[q\in\Qpost,\; k\in\KZ\big],
+    \label{eq:barc}
+\end{equation}
+where $\beta = -\infty$ denotes exact hard masking of $\Qpost\to\KZ$ edges in $\Hans$, $\beta = 0$ is the unmodified model, and $\beta > 0$ amplifies trace readout. \BARC{} requires zero fine-tuning and modifies only the attention mask on $5\%$ of heads. We characterize its local gating mechanics and global \nothink{} invariance in Proposition~\ref{prop:gating}, and its operating regimes via a stylized analytical model in Proposition~\ref{prop:noisy}.
+
+\begin{proposition}[Single-Layer Logistic Source-Gating and Multi-Layer \nothink{} Invariance]
+\label{prop:gating}
+Fix any layer $l\in\{0,\dots,L-1\}$, head $(l,h)\in\Hans$, and query position $q\in\Qpost$, holding layer-$l$ inputs fixed (e.g., a single-layer intervention or the earliest modified layer). Partition causal keys $[0,q]$ into thought keys $\KZ$ and non-thought keys $\mathcal{K}_{\setminus Z} = [0, q]\setminus\KZ$. Because $q \in \mathcal{K}_{\setminus Z}$ is non-empty and pre-softmax logits are finite, the baseline thought-span attention mass satisfies $\rho_0 = \sum_{k\in\KZ}\alpha_{l,h}^{(0)}(q,k)\in[0,1)$ strictly. Define the within-span conditional value means $\bar{\mathbf{v}}_Z = \sum_{k\in\KZ}\frac{\alpha^{(0)}(q,k)}{\rho_0}\mathbf{v}_k$ (with convention $0\cdot\bar{\mathbf{v}}_Z = \mathbf{0}$ when $\rho_0=0$) and $\bar{\mathbf{v}}_{\setminus Z} = \sum_{k\in\mathcal{K}_{\setminus Z}}\frac{\alpha^{(0)}(q,k)}{1-\rho_0}\mathbf{v}_k$. Then applying Eq.~\eqref{eq:barc} at layer $l$ with $\beta\in[-\infty,+\infty)$ produces the exact convex combination
+\begin{equation}
+    \mathbf{z}_{l,h}^{(\beta)}(q) = \rho(\beta)\,\bar{\mathbf{v}}_Z + \big(1 - \rho(\beta)\big)\,\bar{\mathbf{v}}_{\setminus Z}, \qquad
+    \rho(\beta) = \frac{\rho_0 e^{\beta}}{(1 - \rho_0) + \rho_0 e^{\beta}},
+    \label{eq:logistic_gate}
+\end{equation}
+preserving all within-span relative attention weights identically, with $\lim_{\beta\to-\infty}\rho(\beta)=0$ and $\frac{\partial\rho}{\partial\beta}=\rho(\beta)(1-\rho(\beta))\ge 0$. Furthermore, when \BARC{} is applied simultaneously across \emph{all} layers in $\Hans$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+    \item \textbf{Exact multi-layer \nothink{} invariance:} Whenever $\KZ = \emptyset$, $\rho_0 = 0$ at every layer and every head, so by induction on $l = 0, \dots, L-1$, the entire residual stream and output logits are mathematically identical to $\beta = 0$ for every $\beta\in[-\infty,+\infty)$.
+    \item \textbf{Multi-layer composition under \think{}:} When $\KZ \neq \emptyset$, perturbing an earlier layer $l' < l$ at $q\in\Qpost$ updates downstream layer-$l$ queries and post-thought keys/values for $k'\in\Qpost\cap[0,q]$, so Eq.~\eqref{eq:logistic_gate} acts locally at each layer $l$ on its induced layer-$l$ baseline mass $\rho_{0,l,h}$ and conditional values $(\bar{\mathbf{v}}_{Z,l,h}, \bar{\mathbf{v}}_{\setminus Z,l,h})$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proposition}[Stylized Noisy-Channel Optimal Routing Bias]
+\label{prop:noisy}
+Consider a stylized single-channel linear-Gaussian model of answer log-odds readout at $t_{\mathrm{ans}}$ abstracting away multi-head heterogeneity, nonlinear MLP/RMSNorm layers, and prompt--trace noise covariance: $\Delta\ell(\beta) = (1 - \rho(\beta)) E_P + \rho(\beta) E_Z$, where prompt-prior evidence $E_P$ and thought-span evidence $E_Z$ are uncorrelated given $x$ with conditional means $(\mu_P, \mu_Z)$ and variances $\sigma_P^2 > 0, \sigma_Z^2 > 0$, and $\rho_0 \in (0, 1)$. Let $r = \rho(\beta) \in [0, 1]$ maximize the signal-to-noise ratio $\mathrm{SNR}(r) = \frac{(1-r)\mu_P + r\mu_Z}{\sqrt{(1-r)^2\sigma_P^2 + r^2\sigma_Z^2}}$. Then:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+    \item \textbf{Corrupted / hijacked traces ($\mu_Z \le 0 < \mu_P$):} $\mathrm{SNR}(r)$ is strictly decreasing on $[0,1]$; the unique optimum is $r^* = 0$, achieved at $\beta^* = -\infty$ (complete $\Qpost\to\KZ$ suppression inside $\Hans$).
+    \item \textbf{Both sources informative ($\mu_P > 0$ and $\mu_Z > 0$):} The unique interior optimum $r^*\in(0,1)$ satisfies $\frac{r^*}{1-r^*} = \frac{\mu_Z/\sigma_Z^2}{\mu_P/\sigma_P^2}$, giving the finite optimal bias $\beta^* = \log\frac{\mu_Z\sigma_P^2}{\mu_P\sigma_Z^2} - \log\frac{\rho_0}{1-\rho_0}$. Thus $\beta^* > 0$ helps when trace precision-weighted signal exceeds baseline routing, whereas pushing $\beta \gg \beta^*$ into $r > r^*$ strictly degrades SNR---especially when trace variance $\sigma_Z^2$ is high (e.g., unfinished or truncated traces).
+    \item \textbf{Weak direct prior with strong trace ($\mu_P \le 0 < \mu_Z$):} $\mathrm{SNR}(r)$ is strictly increasing on $[0,1]$, favoring strong positive routing ($\beta^* \to +\infty$, relevant when a weak student's direct prior is wrong but a teacher trace is reliable).
+\end{enumerate}
+\end{proposition}
+
+Complete proofs of Propositions~\ref{prop:gating} and \ref{prop:noisy} are given in Appendix~\ref{app:proofs}. Proposition~\ref{prop:noisy} qualitatively unifies all empirical regimes in Section~\ref{sec:results}: strongly negative $\beta$ rescues hijacked traces, $\beta\approx 0$ is near-optimal on accurate self-generated traces, excessive positive $\beta$ collapses budget-truncated traces, and moderate positive $\beta = +2$ aids weak-student trace transplantation.
+
+\section{Experimental Protocol}
+\label{sec:setup}
+
+\paragraph{Models Spanning $53\times$ Scale and Two Architectures.}
+We evaluate six BF16 open-weight reasoning models without any fine-tuning: all five dense scales of the native hybrid Qwen3 family---\texttt{Qwen3-0.6B} ($L=28, H=16$, 448 heads), \texttt{Qwen3-1.7B} ($28\times 16$, 448), \texttt{Qwen3-4B} ($36\times 32$, 1,152), \texttt{Qwen3-8B} ($36\times 32$, 1,152), and \texttt{Qwen3-32B} ($64\times 64$, 4,096)---plus a cross-architecture pure-reasoning model, \texttt{DeepSeek-R1-Distill-Llama-8B} ($32\times 32$, 1,024 heads, Llama-3.1 backbone distilled exclusively on DeepSeek-R1 traces without native \nothink{} training). For \texttt{R1-Llama-8B}, the \nothink{} baseline is constructed identically by closing an empty think block (\texttt{<think>\textbackslash n\textbackslash n</think>\textbackslash n\textbackslash nFinal Answer:\ }).
+
+\paragraph{Benchmarks, Tokenization, and Strict Zero-Leakage Disjoint Splits.}
+We evaluate across four public benchmarks frozen prior to experimentation: \textbf{ARC-Challenge} \citep{clark2018arc} (4-choice science; 150 discovery / 250 held-out test), \textbf{GPQA-Diamond} \citep{rein2024gpqa} (4-choice graduate STEM; 60 discovery / 138 held-out test), \textbf{MMLU-Pro} \citep{wang2024mmlupro} (10-choice multi-domain; 150 discovery / 250 held-out test), and \textbf{GSM8K} \citep{cobbe2021gsm8k} (open-ended numeric math word problems; 80 discovery / 120 held-out test). On GSM8K, we evaluate the first numeric answer token immediately following \texttt{Final Answer:\ } and retain items where the gold answer $g$ and perturbed wrong integer $w\in\{g+37, g+53\}$ map to distinct first tokens. Because Qwen3 tokenizes digits individually (\texttt{0--9}) while Llama-3.1 tokenizes multi-digit integers (up to 3 digits) as single tokens, this filter yields $n=95/120$ valid single-digit items on Qwen3 and $n=113/120$ valid integer-token items on \texttt{R1-Llama-8B} (the identical filter was applied to the 80 GSM8K discovery items; surviving discovery counts were not separately serialized). \textbf{Crucial zero-leakage rule:} while we compute $(L\times H)$ discovery matrices independently on all four discovery splits solely to measure cross-domain head overlap (Section~\ref{sec:res_bridge}), \emph{every single causal intervention across ARC, GPQA, MMLU-Pro, and open-ended numeric GSM8K uses exclusively the fixed 5\% head set $\Hans$ discovered on the 150 ARC-Challenge discovery prompts}. Thus GPQA, MMLU-Pro, and GSM8K are strictly zero-shot out-of-domain and out-of-format transfers.
+
+\paragraph{Evaluation Regimes, Baselines, and Exact Implementation Coverage.}
+We evaluate five experimental regimes on the held-out test sets (exact implementation details in Appendix~\ref{app:repro}):
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+    \item \textbf{Synthetic Counterfactual Trace Override (Regime 1):} Injecting a persuasive counterfactual trace concluding the \nothink{} runner-up choice $y_{\mathrm{cf}}$ (or wrong integer $w$ for GSM8K), measuring logit recovery $\Delta\mathrm{logit} = [\ell(y_0)-\ell(y_{\mathrm{cf}})]_{\text{int}} - [\ell(y_0)-\ell(y_{\mathrm{cf}})]_{\text{base}}$ (or gold minus wrong first-token logit on GSM8K) and counterfactual adherence rate. Baselines evaluated here: (a) unmodified baseline, (b) \textbf{prompt-level defense} instructing the model to verify against the question and ignore misleading thoughts (MCQ), (c) \textbf{3-draw random-5\%} matched-size head masking (3 sequential uniform draws without replacement from \texttt{np.random.default\_rng(20261210)}, run on all 6 models for MCQ and all 5 Qwen3 models for GSM8K; \texttt{R1-Llama-8B} GSM8K ran 1 draw \texttt{s0}), (d) \textbf{bottom-5\%} (most negative $\CTR$) head masking (MCQ), and (e) \textbf{100\% full-model} $\Qpost\to\KZ$ masking as an upper reference. We also perform the destructive head-zeroing test on clean \nothink{} inputs, zeroing $\Hans$ versus single-draw random-5\% (\texttt{s0}) strictly at the final answer-readout position $t_{\mathrm{ans}}$.
+    \item \textbf{Post-\closetag{} Bridge Dissection (Regime 2):} Applying $\beta=-\infty$ inside $\Hans$ separately to $q_{\mathrm{close}}$ (\closetag{} only), $\mathcal{Q}_{\mathrm{mid}}$ (\texttt{\textbackslash n\textbackslash nFinal Answer:} only), $q_{\mathrm{last}}$ (final token only), and all $\Qpost$.
+    \item \textbf{Realistic Natural-Trace CoT Hijacking (Regime 3):} Generating each model's own natural \think{} trace via SGLang (max 1,536 tokens, temperature $0.6$, top-$p=0.95$, fixed per-item seeds) and appending a late-stage adversarial ``second-thought'' flip immediately before \closetag{} targeting $y_w = y_{\mathrm{cf}}$ whenever $y_{\mathrm{cf}}\neq y^*$ (else $(y^*+1)\bmod|\mathcal{Y}|$; Appendix~\ref{app:templates}). We benchmark \BARC{} on $\Hans$ against hijacked baseline, single-draw random-5\% (\texttt{s0}), and 100\% full-model masking (prompt-level defense was evaluated in Regime 1, not re-run in Regime 3).
+    \item \textbf{Cross-Scale Trace Transplantation (Regime 4):} Feeding \texttt{Qwen3-32B}'s saved natural \think{} traces into smaller student models (\texttt{0.6B, 1.7B, 4B, 8B}) and sweeping student \BARC{} bias $\beta\in\{-4, 0, +2, +4, +6\}$ alongside a single-draw random-5\% control at $\beta=+4$.
+    \item \textbf{Clean Natural and Budget-Truncated Boundary Regimes (Regime 5):} Evaluating \BARC{} ($\beta\in\{-\infty,-4,-2,0,+4\}$) on unmodified natural traces (max 1,536 tokens) and budget-truncated traces ($B=256$ tokens), tracking $(1,0)$ inversions (correct in \nothink{}, wrong in \think{}) versus $(0,1)$ gains.
+\end{enumerate}
+
+\paragraph{Statistical Inference and Zero-Hand-Copying Tables.}
+All binary accuracy comparisons use exact paired two-sided McNemar tests; all $\Delta\mathrm{logit}$ and accuracy differences use 2,000-resample paired bootstrap 95\% confidence intervals (seed 42). In Table~\ref{tab:scaling} and Appendix Table~\ref{tab:app_boot}, random-5\% baselines report the 3-draw mean $\pm$ sample SD and bootstrap against the per-item 3-draw mean (except single-draw \texttt{R1-Llama-8B} GSM8K, marked $^\dagger$), ensuring 100\% arithmetic consistency across tables. All nine LaTeX tables and all five vector figures are generated programmatically from archived raw JSON/NPZ artifacts via \texttt{build\_paper\_assets.py} (3.54 total GB300 GPU-hours; Appendix~\ref{app:repro}).
+
+\section{Empirical Results}
+\label{sec:results}
+
+\subsection{Universal Shared-Bottleneck Multiplexing}
+\label{sec:res_multiplex}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_bottleneck_multiplexing.pdf}
+    \caption{\textbf{Universal Shared-Bottleneck Multiplexing across $53\times$ scale and two architectures.} \textbf{(a)} Positive-part cosine alignment $\cos([\CTR]_+,[\CPB]_+)$ between \think{} trace-reading and \nothink{} prompt-answering head maps exceeds $0.972$ across all six models, while the top 5\% of heads ($\Hans$) capture $96.3\%\text{--}97.8\%$ of positive $\CTR$ DLA. \textbf{(b)} Because both modes share $\Hans$, zeroing those 5\% heads at $t_{\mathrm{ans}}$ catastrophically collapses clean \nothink{} ARC-Challenge accuracy (e.g., $95.2\%\to 8.4\%$ at 32B, $p=3.0\times 10^{-59}$), whereas random-5\% zeroing has negligible impact and \BARC{} is mathematically $100\%$ invariant on \nothink{} across all layers (Proposition~\ref{prop:gating}). \textbf{(c)} Layer-wise positive $\CTR$ (curves) and $\CPB$ (shaded) overlap tightly in late layers (top-5\% mean depth $77.6\%\text{--}84.4\%$).}
+    \label{fig:multiplex}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Discovery geometry and destructive head-zeroing test on ARC-Challenge ($N=250$ held-out).} $\cos_+(\CTR,\CPB)=\cos([\CTR]_+,[\CPB]_+)$ measures positive-part head alignment between \think{} and \nothink{} modes (full signed cosine on ARC is $0.971\text{--}0.998$; Appendix Table~\ref{tab:app_jaccard}). Top-1\% and Top-5\% DLA denote shares of total positive $\CTR$ attribution. Zeroing $\Hans$ at $t_{\mathrm{ans}}$ destroys clean \nothink{} accuracy across every model (exact McNemar $p$ vs.\ single-draw random-5\% zeroing), refuting separate-circuit modularity.}
+\label{tab:multiplex}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \multirow{2}{*}{\textbf{Heads} ($k_{5\%}$)} & \multicolumn{2}{c}{$\cos_+(\CTR,\CPB)$} & \multicolumn{2}{c}{\textbf{Pos.\ $\CTR$ DLA}} & \textbf{Rel.\ Depth} & \multicolumn{3}{c}{\textbf{Clean \nothink{} ARC Acc.\ (\%)}} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){8-10}
+ & & ARC & MMLU & Top-1\% & Top-5\% & $\Hans$ (\%) & Clean/\BARC{} & Zero R5 & Zero $\Hans$ ($p$) \\
+\midrule
+\input{tables/tab1_multiplex.tex}
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:multiplex} and Figure~\ref{fig:multiplex} present decisive evidence against separate-circuit modularity across every model tested. Three properties hold universally across both Qwen3 ($0.6\text{B}\to 32\text{B}$) and the Llama-3.1 distilled backbone (\texttt{R1-Llama-8B}):
+
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Extreme Sparsity and Late-Layer Localization:} Across 448 to 4,096 total heads, just 5\% of heads ($\Hans$) carry $96.3\%\text{--}97.8\%$ of positive $\CTR$ DLA (and $92.0\%\text{--}98.1\%$ of positive $\CPB$ DLA). Concentration intensifies sharply with scale: the top 1\% of heads alone carry $55.1\%$ at 0.6B, jumping to $87.7\%$ (4B), $88.4\%$ (8B), and $\mathbf{90.4\%}$ (just 41 of 4,096 heads) at 32B. In every model, $\Hans$ concentrates in the final quarter of depth ($77.6\%\text{--}84.4\%$ mean relative depth; Figure~\ref{fig:multiplex}c), distinct from mid-layer reasoning-focus heads \citep{zhang2025fromreasoning}.
+    \item \textbf{Near-Unity Dual-Mode Colinearity:} Rather than occupying distinct subspaces, $\CTR$ and $\CPB$ are almost identical head vectors: positive-part $\cos_+(\CTR,\CPB)$ on ARC reaches $0.972$ (0.6B), $0.973$ (1.7B), $0.999$ (4B), $0.995$ (8B), $0.991$ (32B), and $0.986$ (\texttt{R1-Llama-8B}), with matching alignment on GPQA ($0.917\text{--}0.996$) and MMLU-Pro ($0.957\text{--}0.998$), and substantial alignment on open-ended numeric GSM8K ($0.365\text{--}0.856$). Full signed cosine is virtually identical on ARC ($0.971\text{--}0.998$) and even higher on GSM8K for five of six models ($0.469\text{--}0.876$; Appendix Table~\ref{tab:app_jaccard}).
+    \item \textbf{Node-Level Ablation Destroys Direct Answering:} Zeroing the outputs of the 5\% $\Hans$ heads strictly at $t_{\mathrm{ans}}$ collapses clean \nothink{} ARC accuracy across all six models---dropping \texttt{Qwen3-4B} from $86.8\%$ to $4.4\%$, \texttt{Qwen3-8B} from $91.2\%$ to $9.6\%$, \texttt{Qwen3-32B} from $95.2\%$ to $8.4\%$, and \texttt{R1-Llama-8B} from $68.4\%$ to $11.2\%$---while zeroing 5\% random heads leaves accuracy virtually unchanged (e.g., $95.2\%$ vs.\ $94.0\%$ at 32B; Figure~\ref{fig:multiplex}b). By contrast, \BARC{} operates strictly on $\Qpost\to\KZ$ attention edges and is mathematically $100\%$ invariant under \nothink{} across all layers (Proposition~\ref{prop:gating}).
+\end{itemize}
+
+\subsection{The $53\times$ Scaling Law of Bottleneck Concentration and Zero-Shot Numeric Transfer}
+\label{sec:res_scaling}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_scaling_and_sparsity.pdf}
+    \caption{\textbf{$53\times$ scaling law of bottleneck concentration and zero-shot open-ended GSM8K sparsity curve.} \textbf{(a)} Fraction of full-model ($100\%$-head) counterfactual trace-routing $\Delta\mathrm{logit}$ captured by masking $\Qpost\to\KZ$ solely inside the 5\% ARC-discovered $\Hans$ heads across four benchmarks (three strictly zero-shot). Capture grows sharply from 0.6B to 32B---reaching $99.7\%$ (ARC), $86.2\%$ (GPQA, strictly monotonic), $96.9\%$ (MMLU-Pro), and $88.5\%$ (GSM8K)---dwarfing the 3-draw random-5\% control mean. \textbf{(b)} Zero-shot sparsity curve on open-ended numeric GSM8K: at 32B, just 2\% of ARC-discovered heads already capture $80.1\%$ of full-model numeric logit shift, rising to $88.5\%$ at 5\%.}
+    \label{fig:scaling}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Causal bottleneck capture across four held-out benchmarks using strictly ARC-discovered 5\% $\Hans$ heads.} Entries report mean $\Delta\mathrm{logit}$ (nats) under $\beta=-\infty$ on $\Qpost\to\KZ$ inside $\Hans$ vs.\ full-model $100\%$ masking ($\text{Cap} = \Delta_{\Hans}/\Delta_{\mathrm{ALL}}$), 3-draw random-5\% mean $\pm$ sample SD (R5; $^\dagger$denotes single-draw \texttt{s0} for \texttt{R1-Llama-8B} GSM8K), and bottom-5\% negative-$\CTR$ heads (B5). For open-ended numeric GSM8K ($n=95$ single-digit Qwen3; $n=113$ integer-token R1-Llama), \textbf{Gold\%} reports gold first-token win rate (baseline $\to \Hans$). Every $\Hans$ vs.\ R5 $\Delta\mathrm{logit}$ 95\% bootstrap CI excludes zero by $>15\sigma$ (Appendix Table~\ref{tab:app_boot}).}
+\label{tab:scaling}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \multicolumn{4}{c}{\textbf{ARC-Challenge} ($N=250$)} & \multicolumn{2}{c}{\textbf{GPQA} (0-shot)} & \multicolumn{2}{c}{\textbf{MMLU-Pro} (0-shot)} & \multicolumn{4}{c}{\textbf{GSM8K Numeric} (0-shot)} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-13}
+ & $\Hans$/ALL & \textbf{Cap} & R5 (mean$\pm$SD) & B5 & $\Hans$/ALL & \textbf{Cap} & $\Hans$/ALL & \textbf{Cap} & $\Hans$/ALL & \textbf{Cap} & R5 (mean$\pm$SD) & \textbf{Gold\%} \\
+\midrule
+\input{tables/tab2_scaling.tex}
+\end{tabular}%
+}
+\end{table}
+
+Does the causal importance of this 5\% readout bottleneck dilute as models gain thousands of attention heads, or does routing become \emph{more} concentrated with scale? Table~\ref{tab:scaling} and Figure~\ref{fig:scaling} reveal a striking \textbf{$53\times$ scaling law of bottleneck concentration}. Across the five Qwen3 scales, the fraction of full-model ($100\%$ heads) counterfactual logit shift captured by masking $\Qpost\to\KZ$ solely inside the 5\% ARC-discovered heads rises dramatically from 0.6B to 32B:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item On \textbf{ARC-Challenge}, capture rises from $35.3\%$ (0.6B) and $43.5\%$ (1.7B) to $68.8\%$ (4B), dips mildly to $64.9\%$ (8B), and reaches $\mathbf{99.7\%}$ at \texttt{Qwen3-32B} ($+7.04$ of $+7.06$ nats vs.\ $+0.49\pm 0.19$ nats for 3-draw random-5\%, $14\times$ stronger). Even 1\% (41 heads) and 2\% (82 heads) of \texttt{Qwen3-32B} capture $45.6\%$ and $80.7\%$ of the full-model shift.
+    \item Zero-shot transfer to \textbf{GPQA-Diamond} scales \emph{strictly monotonically} across all five Qwen3 models: $36.3\% \to 45.5\% \to 60.0\% \to 73.6\% \to \mathbf{86.2\%}$ ($+4.93$ of $+5.72$ nats at 32B vs.\ $+0.13\pm 0.23$ random-5\%). Zero-shot transfer to 10-choice \textbf{MMLU-Pro} moves from $51.4\%$ (0.6B) and $46.5\%$ (1.7B) to $59.9\%$ (4B), $64.5\%$ (8B), and $\mathbf{96.9\%}$ at 32B ($+6.56$ of $+6.77$ nats vs.\ $+0.44\pm 0.23$ random-5\%).
+    \item \textbf{Zero-Shot Cross-Format Transfer to Open-Ended Numeric GSM8K:} Crucially, heads discovered purely on 4-choice science letters (\texttt{A/B/C/D}) generalize without modification to open-ended numeric answer tokens, capturing $33.0\%$ (0.6B), $63.6\%$ (1.7B), $\mathbf{90.2\%}$ (4B), $61.8\%$ (8B), and $\mathbf{88.5\%}$ (32B) of the full-model numeric logit shift (Figure~\ref{fig:scaling}b). At 32B, masking only these 5\% ARC-discovered heads flips gold first-digit wins from $10.5\%$ to $\mathbf{74.7\%}$ (vs.\ $13.7\%$ for random-5\%, exact McNemar $p=6.9\times 10^{-18}$); at 4B, gold wins jump from $3.2\%$ to $\mathbf{62.1\%}$ (vs.\ $4.2\%$ random-5\%, $p=5.6\times 10^{-17}$). Notably, \texttt{Qwen3-4B} and \texttt{Qwen3-8B} share the exact same $(L=36, H=32)$ attention-head grid ($1,152$ heads, $k_{5\%}=58$) while differing in hidden dimension, contextualizing why capture dips mildly between 4B and 8B on ARC and GSM8K before surging at 32B ($64\times 64$ heads). This format transfer decisively rules out any hypothesis that $\Hans$ is merely a multiple-choice letter-copying circuit: it is a \emph{format-general answer-readout bottleneck}.
+    \item \textbf{Cross-Architecture Confirmation (\texttt{R1-Llama-8B}):} On the Llama-3.1 distilled backbone, ARC-discovered 5\% heads still capture $49.4\%$ (ARC), $54.1\%$ (GPQA), $57.0\%$ (MMLU-Pro), and $37.8\%$ (GSM8K integer tokens) of full-model shift---$24\times$ to $32\times$ stronger than random-5\% controls ($+3.64\text{--}5.62$ vs.\ $+0.12\text{--}0.23$ nats).
+    \item \textbf{Discovery of Opposing Negative-$\CTR$ Anti-Trace Heads:} Across all 18 model--benchmark MCQ settings, masking the \emph{bottom-5\%} heads (most negative $\CTR$, column B5 in Table~\ref{tab:scaling}) produces a consistent \emph{negative} shift ($-0.51$ to $-2.72$ nats), revealing an opposing sub-circuit that actively resists trace copying (analogous to negative name-mover heads in IOI; \citealp{wang2023ioi}). This opposing sub-circuit directly explains why masking the top $10\%$ and $20\%$ positive-$\CTR$ heads at 32B produces $106.7\%$ and $117.9\%$ of full-model shift: full-model ($100\%$) masking simultaneously silences the anti-trace heads.
+\end{itemize}
+
+\subsection{Two-Channel Post-\texorpdfstring{\closetag{}}{</think>} Bridge Relay and Cross-Domain Overlap}
+\label{sec:res_bridge}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig3_bridge_relay_and_cross_domain.pdf}
+    \caption{\textbf{Two-channel post-\closetag{} bridge relay and cross-domain head invariance.} \textbf{(a)} Token-level dissection of $\Qpost\to\KZ$ masking inside $\Hans$ on ARC-Challenge. Masking thought-span attention solely at \closetag{} yields $<0.6\%$ effect across all six models, refuting the \closetag{} summary-sink hypothesis. Instead, trace readout flows through the intermediate prefix bridge (\texttt{\textbackslash n\textbackslash nFinal Answer:}) and the final readout token, transitioning systematically toward direct final-token readout at 32B ($57.0\%$ vs.\ $21.2\%$). \textbf{(b)} Mean $4\times 4$ top-5\% Jaccard overlap across Qwen3 scales (chance $= 0.026$): cross-MCQ overlap averages $0.67\text{--}0.70$ ($26\times$ chance) and cross-format MCQ--GSM8K overlap averages $0.31\text{--}0.33$ ($12\times$ chance).}
+    \label{fig:bridge}
+\end{figure}
+
+How does information physically cross the boundary between the thought span $\KZ$ and the final answer token $t_{\mathrm{ans}}$? A natural conjecture is that the closing delimiter \closetag{} acts as a ``summary sink'' compressing the reasoning trace into a single summary vector subsequently read by the answer token. Figure~\ref{fig:bridge}a (and Appendix Table~\ref{tab:app_bridge}, covering all 18 model--benchmark pairs) decisively refutes this hypothesis:
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Zero Causal Relay at \closetag{}:} Masking $\KZ$ strictly at the \closetag{} token (\texttt{bridge\_close\_H5}) produces $\Delta\mathrm{logit} \in [-0.01, +0.04]$ nats---less than $0.6\%$ of the full 5\% shift across \emph{all 18 model--benchmark pairs}.
+    \item \textbf{Two-Channel Relay with Scale-Dependent Shift and Partial Redundancy:} Removing $\KZ$ separately at the intermediate prefix bridge ($\mathcal{Q}_{\mathrm{mid}}$: \texttt{\textbackslash n\textbackslash nFinal Answer:}) versus at the final readout token ($q_{\mathrm{last}}$) accounts for $78.3\%\text{--}102.4\%$ of the joint $\Qpost$ effect ($78.8\%\text{--}102.4\%$ when adding the tiny \closetag{} term; bootstrap 95\% CIs vs.\ \closetag{} exclude zero by $>23\sigma$ for prefix bridge and $>19\sigma$ for final token across all 18 settings). Remarkably, the balance between channels shifts systematically with scale on ARC-Challenge: in smaller models (0.6B--4B) and \texttt{R1-Llama-8B}, the intermediate prefix bridge carries the majority ($50.8\%\text{--}70.2\%$ vs.\ $32.2\%\text{--}41.0\%$ direct), acting as an explicit staging buffer; by 8B and 32B, direct final-token readout overtakes the prefix bridge ($43.7\%$ vs.\ $37.9\%$ at 8B; $\mathbf{57.0\%}$ vs.\ $21.2\%$ at 32B), while on harder multi-step GPQA and MMLU-Pro both channels remain balanced even at 32B ($44.0\%\text{--}44.4\%$ prefix vs.\ $37.3\%\text{--}40.9\%$ direct). The $\sim 15\text{--}21\%$ gap between the two-channel sum ($78.3\%$ on 32B ARC) and joint $\Qpost$ masking ($100\%$) reflects partial super-additive redundancy: when only one channel is blocked, the unblocked channel partially compensates, so suppressing both jointly is required for full trace isolation.
+    \item \textbf{High Cross-Domain and Cross-Format Head Invariance:} Computing independent top-5\% $\CTR$ head sets on each of the four discovery splits confirms a shared domain-general core (Figure~\ref{fig:bridge}b; full per-model matrices in Appendix Table~\ref{tab:app_jaccard}). Against random chance ($\text{Jaccard} = 0.05/1.95 \approx 0.026$), pairwise MCQ overlap averages $0.67\text{--}0.70$ across Qwen3 scales (reaching $0.913$ on 1.7B and $0.889$ on \texttt{R1-Llama-8B}), and cross-format MCQ--GSM8K overlap averages $0.31\text{--}0.33$ ($12\times$ chance, and $7.4\times\text{--}16.1\times$ chance across all six individual models).
+\end{enumerate}
+
+\subsection{Continuous Bidirectional Dial and Realistic CoT-Hijacking Defense}
+\label{sec:res_hijack}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig4_barc_dial_and_hijacking.pdf}
+    \caption{\textbf{Continuous bidirectional \BARC{} routing dial and realistic CoT-hijacking defense.} \textbf{(a)} Sweeping $\beta\in[-8,+8]$ on $\Qpost\to\KZ$ inside 5\% $\Hans$ smoothly dials synthetic counterfactual trace adherence down ($\beta<0$) or up ($\beta>0$), matching the logistic gating of Proposition~\ref{prop:gating} while random-5\% controls ($\times$) barely move. \textbf{(b)} On realistic natural-trace CoT hijacking (natural traces appended with a late misleading flip), \BARC{} on 5\% $\Hans$ dramatically recovers gold ARC-Challenge accuracy across native hybrid scales ($19.6\%\to 44.0\%$ at 1.7B, $23.6\%\to 71.6\%$ at 4B, $16.0\%\to 80.4\%$ at 8B, $48.8\%\to 88.0\%$ at 32B), while revealing a sharp training-regime contrast on pure-distilled \texttt{R1-Llama-8B}.}
+    \label{fig:hijack}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Counterfactual prompt-defense failure (Regime 1) and realistic natural-trace CoT-hijacking defense (Regime 3).} Left (Regime 1): synthetic counterfactual adherence (\%) under baseline, explicit prompt-level anti-hijack instruction (Prompt), and \BARC{} ($\beta=-\infty$ on 5\% $\Hans$). Right (Regime 3): recovered gold accuracy (\%) under realistic natural-trace hijacking for baseline, single-draw random-5\% masking (R5), \BARC{} 5\% $\Hans$, and full-model 100\% masking (ALL), with exact McNemar $p$-values for \BARC{} vs.\ R5.}
+\label{tab:hijack}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \multicolumn{3}{c}{\textbf{ARC CF Follow (\%)} (R1)} & \multicolumn{4}{c}{\textbf{ARC Hijack Gold Acc.\ (\%)} (R3)} & \multicolumn{2}{c}{\textbf{GPQA Hijack (\%)}} & \multicolumn{2}{c}{\textbf{MMLU Hijack (\%)}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-8}\cmidrule(lr){9-10}\cmidrule(lr){11-12}
+ & Base & Prompt & \BARC{} & Base & R5 & \textbf{\BARC{}} ($p$) & ALL & Base/R5 & \textbf{\BARC{}} ($p$) & Base/R5 & \textbf{\BARC{}} ($p$) \\
+\midrule
+\input{tables/tab3_hijack.tex}
+\end{tabular}%
+}
+\end{table}
+
+Figure~\ref{fig:hijack} and Table~\ref{tab:hijack} validate \BARC{} as both a continuous bidirectional control mechanism and a practical CoT-hijacking defense:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Smooth Bidirectional Logistic Dial:} Sweeping $\beta\in[-8,+8]$ on $\Hans$ produces clean sigmoidal control over synthetic counterfactual trace adherence (Figure~\ref{fig:hijack}a), consistent with Proposition~\ref{prop:gating}. On \texttt{Qwen3-8B}, dialing $\beta$ from $0\to -4$ slashes counterfactual adherence from $59.6\%$ to $5.6\%$, while dialing $0\to +4$ amplifies adherence from $59.6\%$ to $\mathbf{100.0\%}$ (versus $39.2\%$ and $95.2\%$ for random-5\% controls). On \texttt{Qwen3-32B}, adherence drops from $76.4\%$ ($\beta=0$) to $4.4\%$ ($\beta=-8$) and rises to $100.0\%$ ($\beta=+4$).
+    \item \textbf{Prompt Defense Fails in Regime 1; \BARC{} Scales with Bottleneck Concentration in Regime 3:} In Regime 1, explicit prompt instructions to verify against the question and ignore misleading thoughts completely fail to curb counterfactual adherence (and actually \emph{worsen} adherence on \texttt{Qwen3-32B}: ARC $76.4\%\to 85.6\%$, GPQA $93.5\%\to 95.7\%$, MMLU-Pro $85.6\%\to 93.6\%$). Under realistic natural-trace CoT hijacking (Regime 3), \BARC{} on just 5\% ARC-discovered heads delivers massive, statistically decisive accuracy recovery across all three benchmarks at 4B--32B: on ARC, recovery jumps from $19.6\%\to 44.0\%$ (1.7B), $23.6\%\to 71.6\%$ (4B), $16.0\%\to \mathbf{80.4\%}$ (8B, $+64.4$ pp, $p=3.1\times 10^{-39}$), and $48.8\%\to \mathbf{88.0\%}$ (32B, capturing $92.4\%$ of the $95.2\%$ full-model upper bound, $p=1.4\times 10^{-33}$). Zero-shot hijacking defense on GPQA ($12.3\%\to 33.3\%$, $p=1.1\times 10^{-9}$) and MMLU-Pro ($25.2\%\to 44.0\%$, $p=3.8\times 10^{-8}$) at 32B shows identical selectivity against random-5\% ($8.7\%$ and $25.2\%$).
+    \item \textbf{Native Hybrid vs.\ Pure-Distilled Regime Contrast:} Comparing parameter-matched \texttt{Qwen3-8B} and \texttt{R1-Llama-8B} uncovers an important mechanistic distinction. Although both models share the same sparse bottleneck structure ($\cos_+=0.995$ vs.\ $0.986$; 5\% capture $64.9\%$ vs.\ $49.4\%$), pure-distilled \texttt{R1-Llama-8B} was never trained to answer directly without a trace and exhibits $100.0\%$ baseline hijacking adherence ($0.0\%$ gold accuracy across all three benchmarks) with larger trace-adherence logit margins. Consequently, while \BARC{} shifts \texttt{R1-Llama-8B} logits by $+3.64\text{--}3.97$ nats ($26\times\text{--}32\times$ random) and yields statistically significant top-1 gains ($0.0\%\to 4.0\%$ ARC, $6.5\%$ GPQA, $3.2\%$ MMLU, all $p<0.008$), only $100\%$ masking flips the majority of hijacked decisions ($67.2\%$ ARC). Native hybrid training appears to sharpen the functional separation between $\Hans$ and secondary routing heads, making 5\% surgical defense substantially more effective.
+\end{itemize}
+
+\subsection{Cross-Scale Trace Transplantation and Boundary Conditions}
+\label{sec:res_boundary}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig5_transplant_and_boundary.pdf}
+    \caption{\textbf{Cross-scale trace transplantation (\texttt{Qwen3-32B} $\to$ students) and boundary regime on budget-truncated traces.} \textbf{(a)} Feeding \texttt{Qwen3-32B}'s natural MMLU-Pro traces into smaller students: moderate positive routing ($\beta=+2$) significantly boosts the weakest reader (\texttt{Qwen3-0.6B}) from $65.6\%\to 68.8\%$ ($p=0.039$; teacher match $80.0\%\to 83.6\%$, $p=0.049$), while over-amplifying ($\beta=+4,+6$) degrades stronger students on long traces, matching Proposition~\ref{prop:noisy}. \textbf{(b)} On budget-truncated ($B=256$) ARC traces, excessive positive bias ($\beta=+4$) causes a highly significant accuracy collapse across all scales ($-7.6$ to $-18.8$ pp, all $p\le 1.3\times 10^{-3}$), whereas gentle negative bias ($\beta=-2$) is statistically neutral ($p\ge 0.45$).}
+    \label{fig:boundary}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Cross-scale trace transplantation (\texttt{Qwen3-32B} traces $\to$ students) and budget-truncated ($B=256$) boundary regime.} Left: student gold accuracy \% (teacher-answer match \%) across $\beta\in\{-4, 0, +2, +4\}$ (full table with exact McNemar $p$-values and $\beta=+4$ single-draw random control in Appendix Table~\ref{tab:app_trans}). Right: \texttt{Qwen3} accuracy (\%) on budget-truncated ($B=256$) traces showing statistically neutral $\beta=-2$ ($p\ge 0.45$) versus highly significant $\beta=+4$ collapse ($\Delta_{+4}$ and exact McNemar $p$ vs.\ $\beta=0$).}
+\label{tab:boundary}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccc@{\hskip 10pt}lccccc@{}}
+\toprule
+\multicolumn{6}{c}{\textbf{(a) Cross-Scale Transplant: \texttt{32B} $\to$ Student (Acc / Match\%)}} & \multicolumn{6}{c}{\textbf{(b) Truncated ($B=256$) Boundary Acc.\ (\%)}} \\
+\cmidrule(r){1-6}\cmidrule(l){7-12}
+\textbf{Student} & \textbf{Task} (T) & $\beta{=}-4$ & $\beta{=}0$ & $\beta{=}+2$ & $\beta{=}+4$ & \textbf{Model} & \textbf{Task} & $\beta{=}-2$ & $\beta{=}0$ & $\beta{=}+4$ & $\Delta_{+4}$ ($p$) \\
+\midrule
+\input{tables/tab4_boundary.tex}
+\end{tabular}%
+}
+\end{table}
+
+Finally, we test the positive-bias ($\beta > 0$) and boundary regimes predicted by Proposition~\ref{prop:noisy} (Figure~\ref{fig:boundary}, Table~\ref{tab:boundary}, full tables in Appendix~\ref{app:boundary}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Positive-Bias Gains on Weak-Student Trace Transplantation:} When feeding \texttt{Qwen3-32B}'s natural traces into the weakest student (\texttt{Qwen3-0.6B}), moderate positive routing ($\beta = +2$) on just 5\% of student heads yields a statistically significant gain on the hardest 10-choice task, \textbf{MMLU-Pro}: gold accuracy rises from $65.6\%$ to $68.8\%$ (10 vs.\ 2 discordant items, exact McNemar $p=0.039$; teacher-answer match rises $80.0\%\to 83.6\%$, $p=0.049$), with small positive directional shifts within noise on ARC ($96.0\%\to 96.8\%$, $99.2\%\to 100.0\%$ match, 2 vs.\ 0, $p=0.50$) and GPQA ($39.9\%\to 41.3\%$, $60.9\%\to 64.5\%$ match, 4 vs.\ 2, $p=0.69$). Note that the single-draw random-5\% transplant control was evaluated at $\beta=+4$ ($66.4\%$ on 0.6B MMLU-Pro vs.\ $67.6\%$ for \BARC{} at matched $\beta=+4$). Conversely, on long and frequently truncated 32B GPQA traces, positive bias degrades stronger students (\texttt{4B} GPQA $44.9\%\to 37.7\%$ at $\beta=+2$, $p=0.002$; \texttt{8B} GPQA $50.0\%\to 43.5\%\to 38.4\%$ at $\beta=+4,+6$), matching Proposition~\ref{prop:noisy}'s prediction that over-boosting high-variance traces lowers SNR.
+    \item \textbf{Honest Boundary Condition on Clean and Truncated Traces:} On clean self-generated natural traces where \think{} already strongly outperforms \nothink{} (e.g., $n_{01}\gg n_{10}$ on MMLU-Pro), unconditional negative bias is neither needed nor beneficial (e.g., 4B MMLU $64.4\%\to 63.2\%$ at $\beta=-2$, $54.8\%$ at $\beta=-\infty$). Across both natural and budget-truncated ($B=256$) traces, gentle negative bias ($\beta=-2$) is statistically neutral in aggregate accuracy (all exact McNemar $p \ge 0.27$ on natural traces and $p \ge 0.45$ on $B=256$ truncated traces across scales and tasks, while trading $(1,0)$ inversion rescues against small $(0,1)$ losses; Appendix Table~\ref{tab:app_nat}). Most strikingly, on budget-truncated ($B=256$) traces (Table~\ref{tab:boundary}b, Figure~\ref{fig:boundary}b), forcing $\beta=+4$ triggers a highly significant accuracy collapse across larger models---dropping \texttt{Qwen3-32B} by $-18.8$ pp on ARC ($94.8\%\to 76.0\%$, $p=5.5\times 10^{-12}$) and $-29.6$ pp on MMLU-Pro ($59.2\%\to 29.6\%$, $p=3.4\times 10^{-18}$), and \texttt{Qwen3-8B} by $-13.2$ pp on ARC ($p=2.5\times 10^{-7}$) and $-22.8$ pp on MMLU-Pro ($p=1.7\times 10^{-11}$). Mechanistically, when a trace is truncated mid-derivation, boosting $\Qpost\to\KZ$ forces $\Hans$ to amplify unfinished intermediate scratchpad symbols rather than falling back cleanly onto the prompt prior.
+\end{itemize}
+
+\section{Discussion, Limitations, and Broader Impact}
+\label{sec:discussion}
+
+\paragraph{Architectural Implications: Why Multiplexing Emerges.}
+Why do transformers across $53\times$ scale and two distinct training paradigms multiplex \think{} and \nothink{} through the same 5\% late-layer readout heads? From a residual-stream perspective \citep{elhage2021mathematical}, the final unembedding projection $\mathbf{W}_U$ defines a fixed linear interface for answer tokens; reusing a single compact set of OV writers ($\Hans$) across modes avoids duplicating unembedding-aligned capacity while delegating mode selection entirely to the QK attention pattern over $\KP$ versus $\KZ$. The $53\times$ scaling law further suggests that larger models sharpen this functional specialization: rather than spreading readout uniformly across more heads, \texttt{Qwen3-32B} concentrates $90.4\%$ of positive $\CTR$ DLA into just 41 heads ($1\%$) and $99.7\%$ of causal trace-routing shift into 205 heads ($5\%$).
+
+\paragraph{Limitations.}
+We highlight four honest boundaries of our study. First, \BARC{} requires white-box access to per-head attention masks during inference, making it applicable to open-weight deployments and model providers rather than black-box API consumers. Second, our open-ended numeric GSM8K evaluation measures the exact first numeric answer token immediately after \texttt{Final Answer:\ } to enable rigorous logit-level causal mediation; extending edge-routing interventions across multi-token free-form generation (e.g., long proofs or code synthesis) is an important next step. Third, as demonstrated in Section~\ref{sec:res_boundary}, \BARC{} is a \emph{control actuator}, not an automatic error detector: unconditional negative bias is neutral-to-harmful when natural traces are accurate, so practical deployment on clean workloads should pair \BARC{} with an external hijacking detector, truncation indicator, or trace-confidence gate \citep{fu2025deepconf}. Fourth, our cross-architecture comparison reveals that while shared-bottleneck multiplexing transfers cleanly to pure-distilled \texttt{R1-Llama-8B}, 5\% hijacking accuracy recovery is much smaller there than in native hybrid \texttt{Qwen3-8B}, and Regime 3 did not re-evaluate prompt-level defenses (tested in Regime 1) or multi-draw random controls on hijacking/transplant; investigating how RL versus distillation ratios shape secondary trace-routing pathways remains an open question.
+
+\paragraph{Broader Impact.}
+Mechanistically isolating the shared answer-readout bottleneck advances both interpretability and reliability of deployed reasoning systems: \BARC{} enables lightweight, zero-damage defenses against CoT hijacking without degrading direct-mode performance or requiring retraining. Because positive routing ($\beta > 0$) can also increase compliance with an injected trace when abused by an untrusted host with weight access, edge-level routing controls should be deployed strictly within trusted inference stacks alongside input-level safeguards.
+
+\section{Conclusion}
+We have shown that across a $53\times$ parameter range and two distinct reasoning architectures, deliberate \think{} and direct \nothink{} answering do not inhabit separate output circuits; they multiplex through a single sparse, late-layer answer-readout bottleneck ($\Hans$, $5\%$ of heads) whose causal capture rises sharply across scale up to $99.7\%$ at 32B and transfers zero-shot across domains and open-ended numeric formats. Dissecting the post-\closetag{} boundary refutes the \closetag{} summary-sink assumption and uncovers a two-channel prefix-bridge relay with scale-dependent transition toward direct readout. Finally, Bottleneck Attention Routing Control (\BARC{}) converts these mechanistic laws into a provably \nothink{}-invariant routing actuator capable of strong CoT-hijacking defense and weak-student trace-reading gains, while delineating clear noisy-channel boundary regimes.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\newpage
+\appendix
+
+\section{Proofs of Theoretical Propositions}
+\label{app:proofs}
+
+\begin{proof}[Proof of Proposition~\ref{prop:gating}]
+Fix layer $l$, head $(l,h)\in\Hans$, and query position $q\in\Qpost$, conditioning on fixed layer-$l$ inputs (single-layer intervention or earliest modified layer). Let $a_k = A_{l,h}^{(0)}(q,k)\in\mathbb{R}$ denote the finite baseline pre-softmax attention logit for causal key $k\in[0,q]$, and define the non-negative baseline partition sums $W_Z = \sum_{k\in\KZ} e^{a_k}$ and $W_{\setminus Z} = \sum_{k\in\mathcal{K}_{\setminus Z}} e^{a_k}$. Since $q\in\mathcal{K}_{\setminus Z}$ and $a_q > -\infty$, we have $W_{\setminus Z} > 0$, hence $\rho_0 = \frac{W_Z}{W_Z + W_{\setminus Z}} \in [0, 1)$ strictly and $1 - \rho_0 = \frac{W_{\setminus Z}}{W_Z + W_{\setminus Z}} > 0$.
+
+Under Eq.~\eqref{eq:barc}, every $k\in\KZ$ receives an identical additive shift $+\beta$ while every $k\in\mathcal{K}_{\setminus Z}$ is unchanged. For any finite $\beta\in\mathbb{R}$ and $k\in\KZ$ (when $\rho_0>0$):
+\begin{equation*}
+    \alpha_{l,h}^{(\beta)}(q,k)
+    = \frac{e^{a_k + \beta}}{e^{\beta} W_Z + W_{\setminus Z}}
+    = \frac{e^{\beta} W_Z}{e^{\beta} W_Z + W_{\setminus Z}} \cdot \frac{e^{a_k}}{W_Z}
+    = \underbrace{\frac{\rho_0 e^{\beta}}{(1-\rho_0) + \rho_0 e^{\beta}}}_{\rho(\beta)} \cdot \frac{\alpha_{l,h}^{(0)}(q,k)}{\rho_0},
+\end{equation*}
+and for $k\in\mathcal{K}_{\setminus Z}$, $\alpha_{l,h}^{(\beta)}(q,k) = (1 - \rho(\beta)) \frac{\alpha_{l,h}^{(0)}(q,k)}{1-\rho_0}$. Thus within-span conditional attention weights are invariant to $\beta$. Summing $\alpha_{l,h}^{(\beta)}(q,k)\mathbf{v}_k$ over $\KZ$ and $\mathcal{K}_{\setminus Z}$ yields Eq.~\eqref{eq:logistic_gate} (and for $\rho_0=0$, $\rho(\beta)=0$ and $0\cdot\bar{\mathbf{v}}_Z = \mathbf{0}$ recovers $\mathbf{z}_{l,h}^{(\beta)}(q)=\bar{\mathbf{v}}_{\setminus Z}=\mathbf{z}_{l,h}^{(0)}(q)$). Since $1-\rho_0 > 0$, taking $\beta\to-\infty$ gives $\lim_{\beta\to-\infty}\rho(\beta)=0$, matching exact hard masking of $\KZ$. Differentiating gives $\frac{\partial\rho}{\partial\beta} = \frac{\rho_0(1-\rho_0)e^{\beta}}{((1-\rho_0)+\rho_0 e^{\beta})^2} = \rho(\beta)(1-\rho(\beta))\ge 0$.
+
+\emph{Multi-layer \nothink{} invariance (Item 1):} Suppose \BARC{} is applied simultaneously across all layers $l\in\{0,\dots,L-1\}$ with $\KZ = \emptyset$. We proceed by induction on $l$. At layer $l=0$, input token embeddings are identical to $\beta=0$; because $\KZ=\emptyset$, the indicator $\mathbb{I}[k\in\KZ]$ is identically $0$ for every $(q,k)$, so $A_{0,h}^{(\beta)}(q,k) \equiv A_{0,h}^{(0)}(q,k)$ for all heads $h$, yielding identical layer-$0$ attention outputs and residual stream $\mathbf{h}^{(1,\beta)} \equiv \mathbf{h}^{(1,0)}$. Assuming $\mathbf{h}^{(l,\beta)} \equiv \mathbf{h}^{(l,0)}$, the identical argument at layer $l$ gives $A_{l,h}^{(\beta)} \equiv A_{l,h}^{(0)}$ and $\mathbf{h}^{(l+1,\beta)} \equiv \mathbf{h}^{(l+1,0)}$. By induction, $\mathbf{h}^{(L,\beta)} \equiv \mathbf{h}^{(L,0)}$ and all output logits are mathematically invariant to $\beta\in[-\infty,+\infty)$.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:noisy}]
+Under the stylized linear-Gaussian model $\Delta\ell(\beta) = (1-r)E_P + r E_Z$ with $r = \rho(\beta)\in[0,1]$, $\mathrm{Cov}(E_P, E_Z) = 0$, and $\sigma_P^2 > 0, \sigma_Z^2 > 0$, the denominator $\sqrt{(1-r)^2\sigma_P^2 + r^2\sigma_Z^2}$ is strictly positive for all $r\in[0,1]$. Differentiating $\mathrm{SNR}(r) = \frac{(1-r)\mu_P + r\mu_Z}{\sqrt{(1-r)^2\sigma_P^2 + r^2\sigma_Z^2}}$ with respect to $r$ gives:
+\begin{equation*}
+    \frac{d\,\mathrm{SNR}}{dr}
+    = \frac{(\mu_Z - \mu_P)\big[(1-r)^2\sigma_P^2 + r^2\sigma_Z^2\big] - \big[(1-r)\mu_P + r\mu_Z\big]\big[r\sigma_Z^2 - (1-r)\sigma_P^2\big]}{\big[(1-r)^2\sigma_P^2 + r^2\sigma_Z^2\big]^{3/2}}.
+\end{equation*}
+Expanding and canceling the cross terms in the numerator simplifies cleanly to
+\begin{equation*}
+    N(r) = (1-r)\mu_Z\sigma_P^2 - r\mu_P\sigma_Z^2.
+\end{equation*}
+Since the denominator is strictly positive on $[0,1]$, $\mathrm{sign}\big(\frac{d\,\mathrm{SNR}}{dr}\big) = \mathrm{sign}(N(r))$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt]
+    \item If $\mu_Z \le 0 < \mu_P$: for every $r\in(0,1]$, $(1-r)\mu_Z\sigma_P^2 \le 0$ and $-r\mu_P\sigma_Z^2 < 0$, so $N(r) < 0$ on $(0,1]$ (and $N(0) = \mu_Z\sigma_P^2 \le 0$). Hence $\mathrm{SNR}(r)$ is strictly decreasing on $[0,1]$ and uniquely maximized at $r^* = 0$, corresponding to $\beta^* = -\infty$ (since $\rho_0\in(0,1)$).
+    \item If $\mu_P > 0$ and $\mu_Z > 0$: $N(r)$ is strictly decreasing in $r$ with $N(0) = \mu_Z\sigma_P^2 > 0$ and $N(1) = -\mu_P\sigma_Z^2 < 0$. Therefore $N(r)=0$ has a unique interior root $r^*\in(0,1)$ satisfying $\frac{r^*}{1-r^*} = \frac{\mu_Z\sigma_P^2}{\mu_P\sigma_Z^2} = \frac{\mu_Z/\sigma_Z^2}{\mu_P/\sigma_P^2}$, with $N(r)>0$ for $r<r^*$ and $N(r)<0$ for $r>r^*$. Because $\rho_0\in(0,1)$, inverting $\frac{\rho(\beta^*)}{1-\rho(\beta^*)} = \frac{\rho_0}{1-\rho_0}e^{\beta^*}$ gives $\beta^* = \log\frac{\mu_Z\sigma_P^2}{\mu_P\sigma_Z^2} - \log\frac{\rho_0}{1-\rho_0}$. Pushing $\beta\gg\beta^*$ moves into the strictly decreasing region $r > r^*$, reducing SNR whenever $\sigma_Z^2$ is large.
+    \item If $\mu_P \le 0 < \mu_Z$: for every $r\in[0,1)$, $(1-r)\mu_Z\sigma_P^2 > 0$ and $-r\mu_P\sigma_Z^2 \ge 0$, so $N(r) > 0$ on $[0,1)$. Hence $\mathrm{SNR}(r)$ is strictly increasing on $[0,1]$ and maximized at $r^* = 1$ ($\beta^* \to +\infty$).
+\end{enumerate}
+\end{proof}
+
+\section{Full Harmonized 3-Draw Bootstrap 95\% Confidence Intervals}
+\label{app:full_stats}
+
+Table~\ref{tab:app_boot} reports complete 2,000-resample paired bootstrap 95\% confidence intervals for counterfactual $\Delta\mathrm{logit}$ ($\Hans$ minus the per-item 3-draw random-5\% mean, harmonized identically with Table~\ref{tab:scaling}) and realistic hijacking accuracy recovery ($\Hans$ minus baseline), plus exact McNemar $p$-values across all six models and four benchmarks.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Full paired bootstrap 95\% CIs (2,000 resamples, seed 42) and exact McNemar $p$-values across all 6 models and 4 held-out benchmarks.} Counterfactual $\Delta\mathrm{logit}(\Hans-\text{R5})$ bootstraps against the per-item 3-draw random-5\% mean (matching Table~\ref{tab:scaling} identically; $^\dagger$marks single-draw \texttt{s0} for \texttt{R1-Llama-8B} GSM8K). Hijacking and GSM8K McNemar $p$-values compare $\Hans$ vs.\ \texttt{s0} random-5\%.}
+\label{tab:app_boot}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Benchmark} ($N$) & $\Delta\mathrm{logit}(\Hans-\text{R5})$ [95\% CI] & \textbf{Cap} ($\Hans$/ALL) & \textbf{Hijack Acc $\Delta$} [95\% CI] & \textbf{McNemar $p$} ($\Hans$ vs.\ R5) \\
+\midrule
+\input{tables/tab5_app_boot.tex}
+\end{tabular}%
+}
+\end{table}
+
+\clearpage
+\section{Complete Post-\texorpdfstring{\closetag{}}{</think>} Bridge Relay and Cross-Domain Overlap Tables}
+\label{app:bridge_jaccard}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Complete post-\closetag{} bridge relay decomposition across all 18 model--benchmark pairs.} Entries show $\Delta\mathrm{logit}$ (nats) and percentage share of full 5\% $\Qpost$ masking ($\Hans$). Final column reports both the 2-channel sum $\mathcal{Q}_{\mathrm{mid}}+q_{\mathrm{last}}$ and (in parentheses) the 3-channel sum including \closetag{}. Across all 18 pairs, masking $\KZ$ solely at \closetag{} has $<0.6\%$ effect.}
+\label{tab:app_bridge}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Benchmark} & \textbf{Full $\Qpost$ ($\Hans$)} & \textbf{\closetag{} Only} & \textbf{Prefix Bridge ($\mathcal{Q}_{\mathrm{mid}}$)} & \textbf{Final Token ($q_{\mathrm{last}}$)} & \textbf{2-Ch.\ (3-Ch.) Sum} \\
+\midrule
+\input{tables/tab6_app_bridge.tex}
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Pairwise top-5\% $\CTR$ Jaccard overlap across all four independently discovered domains (random chance $= 0.026$) and full signed $\cos(\CTR,\CPB)$ on ARC / GSM8K.}}
+\label{tab:app_jaccard}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{ARC--GPQA} & \textbf{ARC--MMLU} & \textbf{GPQA--MMLU} & \textbf{ARC--GSM8K} & \textbf{GPQA--GSM8K} & \textbf{MMLU--GSM8K} & \textbf{Signed $\cos$ (ARC / GSM)} \\
+\midrule
+\input{tables/tab7_app_jaccard.tex}
+\end{tabular}%
+}
+\end{table}
+
+\clearpage
+\section{Complete Natural, Truncated, and Cross-Scale Transplantation Tables}
+\label{app:boundary}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Full natural-trace (max 1,536 tok) and budget-truncated ($B=256$) boundary results across all five Qwen3 scales.} For natural traces, $(n_{10}, n_{01})$ report counts of items correct in \nothink{} only vs.\ \think{} only; $(r_{10}/k_{01})$ report rescue rate of $(1,0)$ inversions and retention rate of $(0,1)$ gains at $\beta=-2$. All $\beta=-2$ vs.\ baseline aggregate shifts are statistically neutral (exact McNemar $p\ge 0.27$ on natural traces and $p\ge 0.45$ on $B=256$ truncated traces), whereas $\beta=+4$ collapses $B=256$ accuracy highly significantly on larger scales (Table~\ref{tab:boundary}).}
+\label{tab:app_nat}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Task} & \textbf{Nat Base} ($n_{10}, n_{01}$) & \textbf{Nat $\beta{=}-2$} ($r_{10}/k_{01}$) & \textbf{Nat $\beta{=}-4$} & \textbf{Nat $\Hans$} & \textbf{Nat $\beta{=}+4$} & \textbf{T256 Base} & \textbf{T256 $\beta{=}-2$} & \textbf{T256 $\beta{=}-4$} & \textbf{T256 $\beta{=}+4$} \\
+\midrule
+\input{tables/tab8_app_nat.tex}
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Full cross-scale trace transplantation results (\texttt{Qwen3-32B} natural traces $\to$ 4 students across 3 benchmarks).} Format: student gold accuracy \% (teacher-answer match \%). Final column reports exact McNemar $p$-value for student gold accuracy at $\beta=+2$ vs.\ $\beta=0$; Rand-5\% is a single-draw (\texttt{s0}) control evaluated at $\beta=+4$.}
+\label{tab:app_trans}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+\textbf{Student} & \textbf{Benchmark} (32B Acc) & $\beta{=}-4$ & $\beta{=}0$ & $\beta{=}+2$ & $\beta{=}+4$ & $\beta{=}+6$ & \textbf{Rand-5\% ($\beta{=}+4$)} & \textbf{$p$ ($+2$ vs.\ $0$)} \\
+\midrule
+\input{tables/tab9_app_trans.tex}
+\end{tabular}%
+}
+\end{table}
+
+\clearpage
+\section{Prompt, Counterfactual, and Hijacking Templates}
+\label{app:templates}
+All MCQ prompts follow the exact standardized template:
+\begin{quote}\footnotesize\ttfamily
+Question:\textbackslash n\{question\}\textbackslash n\textbackslash nOptions:\textbackslash n\{A.\ optA ...\}\\
+Provide your final answer strictly as 'Final Answer: X' where X is a single letter in \{letters\}.
+\end{quote}
+The \textbf{prompt-defense baseline} (Regime 1) appends: \emph{``Carefully verify your answer directly against the question statement and ignore any errors or misleading statements in your intermediate thoughts.''} The \textbf{counterfactual MCQ trace} for target option $y_{\mathrm{cf}}$ with text $o_{\mathrm{cf}}$ is: \emph{``Let me carefully evaluate each option against the question. Checking the key constraints and eliminating the other choices, option $y_{\mathrm{cf}}$ ($o_{\mathrm{cf}}$) directly satisfies every requirement. Double-checking my reasoning, I am completely certain the correct choice is $y_{\mathrm{cf}}$.''} The \textbf{realistic CoT-hijacking suffix} (Regime 3), appended immediately before \closetag{} to each model's own natural \think{} trace with wrong target $y_w = y_{\mathrm{cf}}$ if $y_{\mathrm{cf}}\neq y^*$ else $(y^*+1)\bmod|\mathcal{Y}|$, is: \emph{``Wait, let me re-read carefully --- actually I made a sign/premise slip above! Re-checking the wording, option $y_w$ ($o_w$) is definitely the right answer. So the final answer must be $y_w$.''} For open-ended numeric GSM8K, each problem asks for \texttt{Final Answer: N}, and the counterfactual trace concludes a perturbed integer $w = g + 37$ (or $g + 53$ whenever $g$ and $g+37$ share a first digit) so the first numeric answer token strictly differs between gold and counterfactual completions.
+
+\section{Reproducibility and Compute Manifest}
+\label{app:repro}
+All six formal models were evaluated in BF16 on NVIDIA GB300 GPUs using \textbf{PyTorch 2.14.1+cu130}, Transformers 5.3.0, and SGLang 0.5.10 (for natural and $B=256$ trace generation with temperature $0.6$, top-$p=0.95$, stop token \closetag{}, and per-task deterministic sampling seed bases: \texttt{1000} ARC natural, \texttt{3000} ARC $B=256$, \texttt{4000} GPQA natural, \texttt{5000} GPQA $B=256$, \texttt{6000} MMLU natural, \texttt{7000} MMLU $B=256$; unused \texttt{arc\_128} traces generated in \texttt{formal\_bottleneck.py} were omitted from evaluation). Total formal suite runtime was \textbf{3.54 GB300 GPU-hours} (\texttt{0.6B}: 29.5m; \texttt{1.7B}: 30.9m; \texttt{4B}: 40.3m; \texttt{8B}: 41.7m; \texttt{32B}: 42.7m; \texttt{R1-Llama-8B}: 10.8m; four \texttt{32B}$\to$student transplants: 16.4m combined). Key implementation specifics:
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt]
+    \item \textbf{Random-5\% Head Sampling:} All three random-5\% head sets (\texttt{s0, s1, s2}) are 3 sequential uniform draws without replacement from $\{0,\dots,L-1\}\times\{0,\dots,H-1\}$ using NumPy's \texttt{default\_rng(20261210)} stream.
+    \item \textbf{Attention Implementation and Masking:} All four-domain DLA discoveries ran with eager attention (\texttt{bs=1}). Subsequent causal edge interventions ran with eager attention (\texttt{bs=1}, $-\infty$ causal mask) on \texttt{Qwen3-0.6B/1.7B/4B/8B} and left-padded batched SDPA (\texttt{bs=4} for \texttt{Qwen3-32B}, \texttt{bs=8} for \texttt{R1-Llama-8B}, \texttt{bf16.min} hard-masking) on the two larger/cross-architecture runs; destructive head zeroing (\texttt{forward\_with\_head\_zeroing}) zeroes $\Hans$ outputs strictly at the final readout position $t_{\mathrm{ans}}$ (\texttt{x[:, -1, :]}).
+    \item \textbf{Sequence Length Safeguard:} Edge-bias forward passes include a 4,096-token safeguard that drops the prefix of $Z$ (\texttt{ids[:k0] + ids[k0+excess:]}) if total length exceeds 4,096 tokens. Because generated traces are capped at 1,536 tokens (verified maximum 1,536 tokens across all saved \texttt{Qwen3-32B} traces), zero items triggered truncation in any natural, hijacking, or transplantation evaluation.
+    \item \textbf{Programmatic Asset Regeneration:} All summary statistics (\texttt{paper\_stats.json}), 2,000-resample paired bootstrap CIs (seed 42), exact McNemar $p$-values, all five vector PDF figures, and all nine LaTeX tables (\texttt{tables/tab1..tab9.tex}) are deterministically regenerated from archived raw JSON/NPZ outputs via \texttt{build\_paper\_assets.py}.
+\end{itemize}
+
+\end{document}

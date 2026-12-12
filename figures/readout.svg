@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="260" viewBox="0 0 1100 260" role="img" aria-labelledby="title">
+<title id="title">Direct and trace-based answering converge on the same late attention heads</title>
+<rect width="1100" height="260" rx="22" fill="#101e35"/>
+<g font-family="Arial, sans-serif" fill="#f3f8ff">
+<g font-size="15" font-weight="bold" letter-spacing="2">
+<text x="45" y="53" fill="#68e4ce">DIRECT</text><text x="45" y="168" fill="#ffc379">REASONING</text>
+<text x="575" y="49" fill="#b2c7e7" text-anchor="middle">LATE ATTENTION HEADS</text>
+</g>
+<g font-size="23"><text x="45" y="85">Prompt only</text><text x="45" y="200">Prompt + trace</text></g>
+<g fill="none" stroke-width="4"><path d="M245 76 H305 C392 76 352 130 450 130 H485" stroke="#68e4ce"/><path d="M245 191 H305 C392 191 352 130 450 130 H485" stroke="#ffc379"/><path d="M665 130 H825" stroke="#d2dff7"/></g>
+<path d="M825 121 L841 130 825 139" fill="#d2dff7"/>
+<g fill="#344865"><rect x="487" y="69" width="176" height="122" rx="15"/></g>
+<g stroke="#acc2dd" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 26" opacity=".45">
+<path d="M510 91h131 M510 117h131 M510 143h131 M510 169h131"/></g>
+<circle cx="562" cy="117" r="9" fill="#68e4ce"/><circle cx="588" cy="143" r="9" fill="#ffc379"/>
+<text x="575" y="226" text-anchor="middle" font-size="19">Top 5% by trace attribution</text>
+<text x="870" y="124" font-size="24" font-weight="bold">Answer</text><text x="870" y="152" font-size="19" fill="#b2c7e7">Next-token logits</text>
+</g></svg>
