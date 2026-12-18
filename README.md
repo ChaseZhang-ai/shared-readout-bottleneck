@@ -1,18 +1,25 @@
 # One Bottleneck, Two Modes
 
-**Shared Answer-Readout Circuits and Post-`</think>` Attention Routing Across 50× Scale in Reasoning Models**
-
 [**Read the paper ↗**](paper/shared-readout-bottleneck-v02.pdf) · [Experimental protocol](docs/protocol.md) · [Numerical results](results/paper_stats.json) · [LaTeX source](paper/shared-readout-bottleneck-v02.tex)
 
-![Two input paths converge on late attention heads that influence the next answer token. Schematic, not to scale.](figures/readout.svg)
+**The heads that read a reasoning trace also matter when the model answers directly.** On Qwen3-32B, silencing the top 5% selected from reasoning traces dropped direct-answer accuracy from **95.2% to 8.4%**. Silencing the same number of random heads left accuracy at **94.0%**.
 
-Do reasoning models use a separate circuit to answer after thinking? In five Qwen3 models and a distilled Llama model, the heads that read from a reasoning trace also contribute strongly when the model answers directly.
+<picture>
+  <source media="(max-width: 740px)" srcset="docs/highlights/overview-mobile.svg">
+  <img width="100%" src="docs/highlights/overview.svg" alt="Qwen3-32B direct answers on 250 held-out ARC-Challenge questions. Clean 95.2%, random ablation 94.0%, targeted ablation 8.4%.">
+</picture>
 
 **Contents** · [Shared heads](#shared-heads) · [Scale](#scale) · [Trace routing](#trace-routing) · [Steering](#steering) · [Transfer and limits](#transfer-and-limits) · [Reproduction](#reproduction) · [Files](#files) · [Citation](#citation)
 
 ## Shared heads
 
-Rank attention heads by how much they attribute the answer to a trace on 150 ARC-Challenge discovery prompts. Keep the top 5% fixed. On Qwen3-8B, zeroing their output at the answer position drops direct-answer accuracy from **91.2% to 9.6%** on 250 held-out questions. Zeroing random heads leaves most answers intact.
+The researchers selected heads on **150 discovery prompts** by measuring how much they attributed the answer to the trace. They then froze that selection and tested a different mode on **250 held-out questions**. The intervention zeroed the selected heads’ output only at the answer position.
+
+[![Across five Qwen3 sizes and a distilled Llama model, accuracy falls more after targeted ablation than after random ablation.](docs/highlights/comparison.svg)](paper/tables/tab1_multiplex.tex)
+
+[Table 1](paper/tables/tab1_multiplex.tex) · The six models span 0.6B to 32B parameters. Even on the smallest Qwen3 model, the targeted intervention leaves 27.2% accuracy compared with 48.8% for random heads.
+
+![Two input paths converge on late attention heads that influence the next answer token. Schematic, not to scale.](figures/readout.svg)
 
 [![Figure 1. Head-map alignment, direct-answer ablations and attribution by layer.](figures/fig1.png)](paper/figures/fig1_bottleneck_multiplexing.pdf)
 

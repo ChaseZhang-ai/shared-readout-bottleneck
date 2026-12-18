@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="314" viewBox="0 0 920 314" role="img" font-family="Arial, Helvetica, sans-serif">
+<title>95.2% → 8.4% · Direct-answer accuracy after silencing trace-reading heads · Which 5% of heads are silenced?</title>
+<rect x="0" y="0" width="920" height="314" rx="16" fill="#102137"/>
+<rect x="30" y="39" width="5" height="9" rx="2" fill="#ffb779"/>
+<rect x="39" y="34" width="5" height="14" rx="2" fill="#ffb779"/>
+<rect x="48" y="29" width="5" height="19" rx="2" fill="#ffb779"/>
+<text x="68" y="47" font-size="16" font-weight="700" text-anchor="start" fill="#ffb779">INTERPRETABILITY   /   QWEN3</text>
+<text x="28" y="128" font-size="55" font-weight="700" text-anchor="start" fill="#f7fbff">95.2% → 8.4%</text>
+<text x="31" y="172" font-size="24" font-weight="700" text-anchor="start" fill="#f7fbff">Direct-answer accuracy after</text>
+<text x="31" y="203" font-size="24" font-weight="700" text-anchor="start" fill="#f7fbff">silencing trace-reading heads</text>
+<text x="31" y="268" font-size="17" font-weight="400" text-anchor="start" fill="#bfd0e0">Qwen3-32B  ·  ARC-Challenge  ·  250 items</text>
+<path d="M432 32L432 282" stroke="#30455d" stroke-width="1"/>
+<g transform="translate(445 14)">
+<text x="20" y="40" font-size="19" font-weight="700" text-anchor="start" fill="#f7fbff">Which 5% of heads are silenced?</text>
+<text x="20" y="71" font-size="18" font-weight="400" text-anchor="start" fill="#f7fbff">Clean baseline</text>
+<text x="435" y="71" font-size="20" font-weight="700" text-anchor="end" fill="#98afcc">95.2%</text>
+<rect x="20" y="83" width="415" height="12" rx="5" fill="#30455d"/>
+<rect x="20" y="83" width="395.08" height="12" rx="5" fill="#98afcc"/>
+<text x="20" y="141" font-size="18" font-weight="400" text-anchor="start" fill="#f7fbff">Random heads</text>
+<text x="435" y="141" font-size="20" font-weight="700" text-anchor="end" fill="#98afcc">94.0%</text>
+<rect x="20" y="153" width="415" height="12" rx="5" fill="#30455d"/>
+<rect x="20" y="153" width="390.1" height="12" rx="5" fill="#98afcc"/>
+<text x="20" y="211" font-size="18" font-weight="400" text-anchor="start" fill="#f7fbff">Trace-reading heads</text>
+<text x="435" y="211" font-size="20" font-weight="700" text-anchor="end" fill="#ffb779">8.4%</text>
+<rect x="20" y="223" width="415" height="12" rx="5" fill="#30455d"/>
+<rect x="20" y="223" width="34.86" height="12" rx="5" fill="#ffb779"/>
+</g>
+</svg>

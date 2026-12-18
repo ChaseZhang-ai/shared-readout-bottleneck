@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="476" viewBox="0 0 920 476" role="img" font-family="Arial, Helvetica, sans-serif">
+<title>The same intervention across six models · ARC-Challenge   /   Direct-answer accuracy after zeroing 5% of heads at the answer position</title>
+<rect x="0" y="0" width="920" height="476" rx="16" fill="#f1f5fa"/>
+<text x="30" y="40" font-size="25" font-weight="700" text-anchor="start" fill="#15273e">The same intervention across six models</text>
+<text x="30" y="70" font-size="18" font-weight="400" text-anchor="start" fill="#455d74">ARC-Challenge   /   Direct-answer accuracy after zeroing 5% of heads at the answer position</text>
+<rect x="32" y="93" width="22" height="10" rx="3" fill="#677f9e"/>
+<text x="64" y="105" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">Random heads</text>
+<rect x="425" y="93" width="22" height="10" rx="3" fill="#b04914"/>
+<text x="457" y="105" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">Heads selected on reasoning traces</text>
+<text x="30" y="151" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">Qwen3-0.6B</text>
+<rect x="214" y="130" width="276.208" height="13" rx="2" fill="#677f9e"/>
+<text x="500.208" y="143" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">48.8%</text>
+<rect x="214" y="151" width="153.952" height="13" rx="2" fill="#b04914"/>
+<text x="377.952" y="164" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">27.2%</text>
+<text x="30" y="206" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">Qwen3-1.7B</text>
+<rect x="214" y="185" width="414.312" height="13" rx="2" fill="#677f9e"/>
+<text x="638.312" y="198" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">73.2%</text>
+<rect x="214" y="206" width="181.12" height="13" rx="2" fill="#b04914"/>
+<text x="405.12" y="219" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">32.0%</text>
+<text x="30" y="261" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">Qwen3-4B</text>
+<rect x="214" y="240" width="493.552" height="13" rx="2" fill="#677f9e"/>
+<text x="717.552" y="253" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">87.2%</text>
+<rect x="214" y="261" width="24.904" height="13" rx="2" fill="#b04914"/>
+<text x="248.904" y="274" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">4.4%</text>
+<text x="30" y="316" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">Qwen3-8B</text>
+<rect x="214" y="295" width="511.664" height="13" rx="2" fill="#677f9e"/>
+<text x="735.664" y="308" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">90.4%</text>
+<rect x="214" y="316" width="54.336" height="13" rx="2" fill="#b04914"/>
+<text x="278.336" y="329" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">9.6%</text>
+<text x="30" y="371" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">Qwen3-32B</text>
+<rect x="214" y="350" width="532.04" height="13" rx="2" fill="#677f9e"/>
+<text x="756.04" y="363" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">94.0%</text>
+<rect x="214" y="371" width="47.544" height="13" rx="2" fill="#b04914"/>
+<text x="271.544" y="384" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">8.4%</text>
+<text x="30" y="426" font-size="18" font-weight="700" text-anchor="start" fill="#15273e">R1-Llama-8B</text>
+<rect x="214" y="405" width="387.144" height="13" rx="2" fill="#677f9e"/>
+<text x="611.144" y="418" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">68.4%</text>
+<rect x="214" y="426" width="63.392" height="13" rx="2" fill="#b04914"/>
+<text x="287.392" y="439" font-size="17" font-weight="700" text-anchor="start" fill="#15273e">11.2%</text>
+</svg>
